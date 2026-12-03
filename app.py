@@ -16,8 +16,10 @@ from utils.demo_data import DEMO_DISCHARGE, DEMO_EXPLANATION, DEMO_PRESCRIPTION,
 from utils.discrepancy import check_missing_info, compare_medicines
 from utils.storage import load_reviews, save_review
 from utils.theme import ecg_svg, heart_3d_html, inject_css
+from utils.real_heart import real_heart_html
 from utils.voice import tts_mp3, voice_player_html
-from utils.timetable import render_schedule_html
+from utils.timetable import SLOTS, build_schedule, render_schedule_html
+from utils.reminders import make_ics, reminder_player_html
 st.set_page_config(page_title="CareBridge AI 2.0", page_icon="🫀", layout="wide")
 inject_css()
 
@@ -291,6 +293,24 @@ with tab_sched:
         st.markdown(render_schedule_html(dc["medicines"], tags, stopped), unsafe_allow_html=True)
         st.caption("Made by simple rules from the written frequency. Confirm timings and food instructions "
                    "with your doctor or pharmacist.")
+        
+        st.markdown("### Medicine reminders")
+        by_slot, _, _ = build_schedule(dc["medicines"])
+        default_times = {"Morning": datetime.time(8, 0), "Afternoon": datetime.time(14, 0),
+                         "Evening": datetime.time(18, 0), "Night": datetime.time(21, 0)}
+        active = [s for s in SLOTS if by_slot[s]]
+        times = {}
+        if not active:
+            st.info("No medicines with a clear time of day, so there is nothing to remind.")
+        else:
+            for col, slot in zip(st.columns(len(active)), active):
+                times[slot] = col.time_input(f"{slot} time", value=default_times[slot],
+                                             key=f"rem_{slot}").strftime("%H:%M")
+            components.html(reminder_player_html(by_slot, times), height=300)
+            st.download_button("Download phone calendar reminders (.ics)", make_ics(by_slot, times),
+                               file_name="carebridge_reminders.ics", mime="text/calendar")
+            st.caption("Browser reminders work while this app tab is open. The calendar file keeps "
+                       "reminding your phone even when the app is closed.")
 # ---------- tab 5: history ----------
 with tab_hist:
     df = load_reviews()
@@ -308,5 +328,5 @@ with tab_hist:
 # ---------- heart reacts to the review result (runs last, so it uses the newest data) ----------
 heart_level, heart_msg = risk_level()
 with heart_slot.container():
-    components.html(heart_3d_html(heart_level), height=420)
+    components.html(real_heart_html(heart_level), height=420)
     st.caption(heart_msg)
