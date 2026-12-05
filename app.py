@@ -16,12 +16,19 @@ from utils.demo_data import DEMO_DISCHARGE, DEMO_EXPLANATION, DEMO_PRESCRIPTION,
 from utils.discrepancy import check_missing_info, compare_medicines
 from utils.storage import load_reviews, save_review
 from utils.theme import ecg_svg, heart_3d_html, inject_css
+from utils.polish import inject_polish
 from utils.real_heart import real_heart_html
+from utils.dashboard import (hero_features_html, hero_top_html, inject_dashboard_css, navbar_html,
+                             render_command_center, render_insights)
 from utils.voice import tts_mp3, voice_player_html
+from utils.chatbot import answer_question, demo_answer
+from utils.mic import mic_question, speak_button_html
 from utils.timetable import SLOTS, build_schedule, render_schedule_html
 from utils.reminders import make_ics, reminder_player_html
 st.set_page_config(page_title="CareBridge AI 2.0", page_icon="🫀", layout="wide")
 inject_css()
+inject_polish()
+inject_dashboard_css()
 
 MED_COLS = ["name", "dose", "frequency", "duration", "route"]
 FIELDS = [("patient_name", "Patient name"), ("age", "Age"), ("diagnosis", "Diagnosis"),
@@ -105,15 +112,18 @@ with st.sidebar:
     st.caption("Prototype for a hackathon. Not clinically validated.")
 
 # ---------- hero ----------
-left, right = st.columns([1.1, 1])
+st.markdown(navbar_html(demo_mode, gs.MODEL), unsafe_allow_html=True)
+left, right = st.columns([1, 1.75])
 with left:
-    st.markdown(
-        '<div class="cb-hero"><h1>CareBridge AI 2.0</h1>'
-        '<p class="cb-sub">Compare a previous prescription with the discharge summary, flag what changed or is '
-        'missing, and explain it to the patient in Tamil and English.</p>' + ecg_svg() + '</div>',
-        unsafe_allow_html=True)
-heart_slot = right.empty()
-
+    st.markdown(hero_top_html(), unsafe_allow_html=True)
+    b1, b2, _ = st.columns([1.2, 1, 0.8])
+    if b1.button("Try the demo", type="primary", key="hero_demo"):
+        load_docs(DEMO_PRESCRIPTION, DEMO_DISCHARGE)
+    if b2.button("Reset", key="hero_reset"):
+        load_docs(None, None)
+    st.markdown(hero_features_html(), unsafe_allow_html=True)
+cc_slot = right.empty()
+insights_slot = st.empty()
 tab_up, tab_rev, tab_sched, tab_exp, tab_quiz, tab_hist = st.tabs(
     ["Upload documents", "Review differences", "Medicine timetable", "Patient explanation",
      "Understanding check", "History"])
@@ -124,7 +134,7 @@ with tab_up:
     rx_file = c1.file_uploader("Previous prescription (PDF)", type=["pdf"], key="rx_pdf")
     dc_file = c2.file_uploader("Discharge summary (PDF)", type=["pdf"], key="dc_pdf")
     b1, b2, _ = st.columns([1, 1, 2])
-    if b1.button("Extract medicine details"):
+    if b1.button("Extract medicine details", type="primary"):
         if demo_mode:
             load_docs(DEMO_PRESCRIPTION, DEMO_DISCHARGE)
             st.success("Demo data loaded.")
@@ -183,7 +193,7 @@ with tab_rev:
         status = st.selectbox("Status", ["Pending review", "Verified by healthcare professional",
                                          "Needs clarification from prescriber"])
         notes = st.text_area("Notes", placeholder="For example: Pantoprazole stop confirmed with Dr. ...")
-        if st.button("Save review to history"):
+        if st.button("Save review to history", type="primary"):
             save_review({
                 "timestamp": datetime.datetime.now().isoformat(timespec="seconds"),
                 "reviewer": reviewer, "patient_name": dc.get("patient_name") or rx.get("patient_name"),
@@ -202,7 +212,7 @@ with tab_exp:
         dc = final_doc("dc", st.session_state.discharge)
         flags = compare_medicines(rx["medicines"], dc["medicines"])
         missing = check_missing_info(rx, dc)
-        if st.button("Generate Tamil and English explanation"):
+        if st.button("Generate Tamil and English explanation", type="primary"):
             try:
                 if demo_mode:
                     st.session_state.explanation = DEMO_EXPLANATION
@@ -240,12 +250,56 @@ with tab_exp:
                 st.caption("தமிழ்")
                 st.audio(aud["ta"], format="audio/mp3")
 
+# ---------- Ask CareBridge (voice + typing, shown at the bottom of the Patient explanation tab) ----------
+with tab_exp:
+    if st.session_state.prescription and st.session_state.discharge:
+        st.divider()
+        st.markdown("### Ask CareBridge")
+        st.caption("Ask about the medicines by voice or by typing, in Tamil or English. "
+                   "Answers come only from the uploaded documents.")
+        rx = final_doc("rx", st.session_state.prescription)
+        dc = final_doc("dc", st.session_state.discharge)
+        flags = compare_medicines(rx["medicines"], dc["medicines"])
+        missing = check_missing_info(rx, dc)
+        st.session_state.setdefault("chat", [])
+        quick = ["What changed in my medicines?", "எந்த மருந்து புதியது?", "When should I come back?"]
+        picked = None
+        for col, text in zip(st.columns(3), quick):
+            if col.button(text, key=f"quick_{text}"):
+                picked = text
+        voice_lang = st.radio("Speak in", ["English", "Tamil"], horizontal=True, key="mic_lang")
+        heard = mic_question("ta-IN" if voice_lang == "Tamil" else "en-IN", key="cb_mic")
+        spoken = None
+        if heard and heard.get("id") != st.session_state.get("last_mic_id"):
+            st.session_state.last_mic_id = heard["id"]
+            spoken = heard["text"]
+        typed = st.chat_input("Or type your question (Tamil or English)")
+        question = typed or picked or spoken
+        if question:
+            st.session_state.chat.append({"role": "user", "content": question})
+            try:
+                if demo_mode:
+                    answer = demo_answer(question, dc, flags)
+                else:
+                    with st.spinner("Thinking..."):
+                        answer = answer_question(st.session_state.chat, rx, dc, flags, missing)
+            except Exception as e:
+                answer = f"Sorry, I could not answer: {e}"
+            st.session_state.chat.append({"role": "assistant", "content": answer})
+        if st.button("Clear chat"):
+            st.session_state.chat = []
+        for m in st.session_state.chat:
+            with st.chat_message(m["role"]):
+                st.markdown(m["content"])
+        if st.session_state.chat and st.session_state.chat[-1]["role"] == "assistant":
+            components.html(speak_button_html(st.session_state.chat[-1]["content"]), height=60)
+
 # ---------- tab 4: understanding check ----------
 with tab_quiz:
     if not need_docs():
         dc = final_doc("dc", st.session_state.discharge)
         lang = st.radio("Question language", ["English", "Tamil"], horizontal=True)
-        if st.button("Generate questions"):
+        if st.button("Generate questions", type="primary"):
             try:
                 if demo_mode:
                     st.session_state.questions[lang] = DEMO_QUESTIONS[lang]
@@ -326,7 +380,13 @@ with tab_hist:
 
 
 # ---------- heart reacts to the review result (runs last, so it uses the newest data) ----------
+# ---------- dashboard (runs last, so it uses the newest data) ----------
 heart_level, heart_msg = risk_level()
-with heart_slot.container():
-    components.html(real_heart_html(heart_level), height=420)
-    st.caption(heart_msg)
+dash_data = None
+if st.session_state.prescription and st.session_state.discharge:
+    _rx = final_doc("rx", st.session_state.prescription)
+    _dc = final_doc("dc", st.session_state.discharge)
+    dash_data = {"rx": _rx, "dc": _dc, "flags": compare_medicines(_rx["medicines"], _dc["medicines"]),
+                 "missing": check_missing_info(_rx, _dc)}
+render_command_center(cc_slot, heart_level, heart_msg, dash_data, st.session_state)
+render_insights(insights_slot, dash_data, st.session_state)
