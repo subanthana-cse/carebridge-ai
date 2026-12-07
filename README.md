@@ -1,5 +1,7 @@
 # CareBridge AI 2.0: 3D Healthcare Dashboard
+[![Open in Streamlit](https://static.streamlit.io/badges/streamlit_badge_black_white.svg)](https://https://subanthana-cse-carebridge-ai-app-hyplp6.streamlit.app/.streamlit.app)
 
+**Live demo:** https://YOUR-APP.streamlit.app
 Streamlit + Gemini + a Three.js 3D heart. Compares a previous prescription with a discharge summary,
 flags medicine differences and missing information, and explains it in Tamil and English.
 
